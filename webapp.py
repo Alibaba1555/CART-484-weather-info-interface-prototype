@@ -23,10 +23,22 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None):
     if pressure_unit not in ("kPa", "hPa"):
         raise ValueError("pressure_unit must be kPa or hPa")
     app = Flask(__name__)
-    state = {'error': None}
+    state = {'error': None, 'battery_pct': None, 'battery_time': 0}
     lock = threading.Lock()
     stop = threading.Event()
     def collect():
+        level = None
+        try:
+            reader = getattr(sensor, 'get_battery', None)
+            if reader is not None:
+                value = reader()
+                if type(value) in (int, float) and 0 <= value <= 100:
+                    level = value
+        except Exception:
+            logging.exception('Battery reading failed')
+        with lock:
+            state['battery_pct'] = level
+            state['battery_time'] = time.time()
         try:
             stats = dict(sensor.get_stats())
             # Convert only when explicitly configured for a kPa sensor.
@@ -60,8 +72,9 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None):
         rows, info = read_history(db_path, now)
         with lock:
             error = state['error']
+            battery = state['battery_pct'] if now - state['battery_time'] <= 900 else None
         latest = rows[-1] if rows else None
-        response = jsonify(current=latest, history=info, forecast=forecast(rows, now), demo=demo,
+        response = jsonify(battery_pct=battery, current=latest, history=info, forecast=forecast(rows, now), demo=demo,
                            error=error, stale=not latest or now-latest['time'] > 900,
                            sampled_every_seconds=INTERVAL, retention_days=365)
         response.headers['Cache-Control'] = 'no-store'

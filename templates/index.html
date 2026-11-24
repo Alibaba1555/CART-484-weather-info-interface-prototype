@@ -2,6 +2,7 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Météo — vue d’ensemble</title><link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}"><script src="{{ url_for('static', filename='js/main.js')}}" defer></script></head>
 <body><main>
 <p id="source-status" class="source-status">Station locale · connexion en cours…</p>
+<p id="battery">Batterie de la station : niveau indisponible.</p>
 <section class="dashboard" aria-label="Mesures météo actuelles">
 <article class="temperature"><h1>Température</h1><p class="number"><span id="temperature">—</span><small>°C</small></p></article>
 <article><h2>Humidité</h2><p class="number"><span id="humidity">—</span><small>%</small></p></article>
@@ -11,14 +12,5 @@
 <section class="general" aria-labelledby="general-title"><h2 id="general-title">Météo en bref</h2><p id="general-summary">Connexion en cours…</p></section>
 <section class="outlook" aria-labelledby="outlook-title"><div class="outlook-heading"><h2 id="outlook-title">Prévisions sur 12 heures</h2><span id="forecast-label">Estimation locale expérimentale</span></div><p id="trend"></p><div id="forecast" class="forecast"></div></section>
 <section class="daily-outlook" aria-labelledby="daily-title"><h2 id="daily-title">Les 3 prochains jours</h2><p id="daily-note"></p><div id="daily-forecast" class="daily-forecast"></div></section>
-<div class="controls"><button id="speak">Écouter</button><button id="refresh">Actualiser</button><details id="settings"><summary>Réglages</summary>
-<div class="settings-body"><h2>Réglages</h2>
-<p>Mesures locales toutes les 5 minutes. Historique conservé pendant 365 jours, puis supprimé automatiquement. La collecte continue tant que le programme de la station fonctionne, même si cette page est fermée.</p>
-<label for="threshold">Seuil de température (°C)</label><input id="threshold" type="number" min="0" max="10" step="0.1" value="0.5"><p id="decision"></p>
-<button id="contrast">Fond clair</button><button id="fullscreen">Plein écran</button>
-<label for="horizon">Durée de prévision</label><select id="horizon"><option value="12">12 heures</option><option value="24">24 heures</option></select>
-<h3>Comment sont calculées les prévisions ?</h3><p>La tendance récente de température et de pression est atténuée dans le temps. Après au moins trois journées complètes, les variations horaires observées servent à estimer le cycle thermique des trois prochains jours. Le ciel et les précipitations sont estimés par des règles simples utilisant l’humidité, la tendance de pression et son écart à la moyenne locale. Les pourcentages ne sont pas calibrés sur des observations réelles de pluie. Le passage des fronts n’est pas modélisé. Les températures décrivent l’environnement où se trouve le capteur.</p>
-<p>La qualité de l’air dépend du traitement du capteur ; la résistance du gaz seule ne constitue pas un indice AQI extérieur.</p>
-<p id="clock"></p><p>CART 484 · Prototype pour Jérôme</p></div>
-</details></div><p id="notice" role="status" aria-live="polite"></p>
+<div class="controls"><button id="speak">Écouter</button><button id="refresh">Actualiser</button></div><p id="notice" role="status" aria-live="polite"></p>
 </main></body></html>
