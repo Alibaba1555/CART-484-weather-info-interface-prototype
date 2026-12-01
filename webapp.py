@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from flask import Flask, jsonify, render_template, send_from_directory
 from weather_store import normalize, save, read_history, forecast, INTERVAL
-from weather_model_v3.forecast import load_model, forecast
+# from weather_model_v3.forecast import load_model, forecast
 
 ROOT = Path(__file__).resolve().parent
 
