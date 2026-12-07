@@ -76,29 +76,31 @@ async function voiceRequest(url, body) {
     voice = reply; renderVoice(); return reply;
   } catch { return null; }
 }
+// iOS VoiceOver may skip a live message identical to the last one: clear first, then write.
+function say(el, text) { el.textContent = ''; setTimeout(() => { el.textContent = text; }, 150); }
 const UNAVAILABLE = 'Voix de la station indisponible. Vérifiez que la station est allumée.';
 async function loadVoice() { if (!await voiceRequest('/api/voice')) { voice = null; renderVoice(); } }
 document.querySelectorAll('[data-say]').forEach(button => button.onclick = async () => {
   const what = button.dataset.say, notice = what === 'test' ? $('voice-notice') : $('station-notice');
   const reply = await voiceRequest('/api/voice/say', {what});
-  notice.textContent = !reply ? UNAVAILABLE : reply.busy ? 'La station parle déjà. Réessayez dans un instant.' : SAY_DONE[what];
+  say(notice, !reply ? UNAVAILABLE : reply.busy ? 'La station parle déjà. Réessayez dans un instant.' : SAY_DONE[what]);
 });
 document.querySelectorAll('[data-step]').forEach(button => button.onclick = async () => {
   if (voiceBusy) return;
   voiceBusy = true;
   try {
     if (!voice) await loadVoice();
-    if (!voice) { $('voice-notice').textContent = UNAVAILABLE; return; }
+    if (!voice) { say($('voice-notice'), UNAVAILABLE); return; }
     const key = button.dataset.step, value = Math.max(1, Math.min(10, voice[key] + Number(button.dataset.delta)));
     const name = key === 'volume_level' ? 'Volume' : 'Vitesse';
-    if (value === voice[key]) { $('voice-notice').textContent = name+' : '+value+' sur 10, '+(value === 10 ? 'maximum.' : 'minimum.'); return; }
+    if (value === voice[key]) { say($('voice-notice'), name+' : '+value+' sur 10, '+(value === 10 ? 'maximum.' : 'minimum.')); return; }
     const reply = await voiceRequest('/api/voice', {[key]: value});
-    $('voice-notice').textContent = reply ? name+' : '+reply[key]+' sur 10.' : UNAVAILABLE;
+    say($('voice-notice'), reply ? name+' : '+reply[key]+' sur 10.' : UNAVAILABLE);
   } finally { voiceBusy = false; }
 });
 $('voice-reset').onclick = async () => {
   const reply = await voiceRequest('/api/voice', {reset:true});
-  $('voice-notice').textContent = reply ? 'Volume et vitesse au maximum : 10 sur 10.' : UNAVAILABLE;
+  say($('voice-notice'), reply ? 'Volume et vitesse au maximum : 10 sur 10.' : UNAVAILABLE);
 };
 $('refresh').addEventListener('click', loadVoice);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')loadVoice();});
