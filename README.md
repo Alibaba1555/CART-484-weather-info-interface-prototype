@@ -250,3 +250,20 @@ changes from the last three hours and learn warmer and cooler times of day
 from recent history. Simple humidity and pressure rules add experimental sky
 and precipitation estimates. Everything runs locally. We have not validated
 these percentages against actual rain, and the device does not measure rainfall.
+
+## Station voice from the website
+
+The page has the same 4 actions as the physical buttons (température, humidité,
+pression, qualité de l'air) plus volume / speed for the **station speaker**
+(levels 1–10, default 10 = loudest and fastest, because Jérôme prefers fast speech).
+
+- `GET /api/voice` → current levels; `POST /api/voice` `{"volume_level": 1-10, "speed_level": 1-10}` or `{"reset": true}`
+- `POST /api/voice/say` `{"what": "temperature" | "humidity" | "pressure" | "air" | "test"}`
+
+The website never plays sound itself. It forwards these requests to Jimmy's button
+program (`station_control.py` in `~/bme680/`) on `127.0.0.1:8424` (`--voice-port` to change).
+If that program is not running, the page says "Voix de la station indisponible".
+Knobs and website share the settings: the last change wins. In `--demo` mode a fake
+station answers, so the page can be tested on a computer.
+
+The phone's own reading ("Écouter sur le téléphone") now uses rate 1.5 instead of 0.85.

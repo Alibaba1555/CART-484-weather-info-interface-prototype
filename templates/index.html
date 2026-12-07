@@ -3,6 +3,16 @@
 <body><main>
 <p id="source-status" class="source-status">Station locale · connexion en cours…</p>
 <p id="battery">Batterie de la station : niveau indisponible.</p>
+<section class="station" aria-labelledby="station-title"><h2 id="station-title">Faire parler la station</h2>
+<p class="sub">Comme les 4 boutons de la station : la réponse sort du haut-parleur de la station.</p>
+<div class="station-buttons">
+<button type="button" data-say="temperature">Température</button>
+<button type="button" data-say="humidity">Humidité</button>
+<button type="button" data-say="pressure">Pression</button>
+<button type="button" data-say="air">Qualité de l’air</button>
+</div>
+<p id="station-notice" role="status" aria-live="polite"></p>
+</section>
 <section class="dashboard" aria-label="Mesures météo actuelles">
 <article class="temperature"><h1>Température</h1><p class="number"><span id="temperature">—</span><small>°C</small></p></article>
 <article><h2>Humidité</h2><p class="number"><span id="humidity">—</span><small>%</small></p></article>
@@ -12,5 +22,12 @@
 <section class="general" aria-labelledby="general-title"><h2 id="general-title">Météo en bref</h2><p id="general-summary">Connexion en cours…</p></section>
 <section class="outlook" aria-labelledby="outlook-title"><div class="outlook-heading"><h2 id="outlook-title">Prévisions sur 12 heures</h2><span id="forecast-label">Estimation locale expérimentale</span></div><p id="trend"></p><div id="forecast" class="forecast"></div></section>
 <section class="daily-outlook" aria-labelledby="daily-title"><h2 id="daily-title">Les 3 prochains jours</h2><p id="daily-note"></p><div id="daily-forecast" class="daily-forecast"></div></section>
-<div class="controls"><button id="speak">Écouter</button><button id="refresh">Actualiser</button></div><p id="notice" role="status" aria-live="polite"></p>
+<div class="controls"><button id="speak">Écouter sur le téléphone</button><button id="refresh">Actualiser</button></div><p id="notice" role="status" aria-live="polite"></p>
+<section class="voice-settings" aria-labelledby="voice-title"><h2 id="voice-title">Voix de la station</h2>
+<p class="sub">Réglages du haut-parleur de la station. Les boutons rotatifs de la station changent aussi ces réglages : le dernier changement compte.</p>
+<div class="setting"><p id="volume-value">Volume : —</p><button type="button" data-step="volume_level" data-delta="-1" aria-label="Baisser le volume">−</button><button type="button" data-step="volume_level" data-delta="1" aria-label="Monter le volume">+</button></div>
+<div class="setting"><p id="speed-value">Vitesse : —</p><button type="button" data-step="speed_level" data-delta="-1" aria-label="Ralentir la voix">−</button><button type="button" data-step="speed_level" data-delta="1" aria-label="Accélérer la voix">+</button></div>
+<div class="station-buttons"><button type="button" data-say="test">Tester la voix</button><button type="button" id="voice-reset">Remettre au maximum</button></div>
+<p id="voice-notice" role="status" aria-live="polite"></p>
+</section>
 </main></body></html>

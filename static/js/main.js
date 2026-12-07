@@ -57,9 +57,52 @@ $('refresh').onclick=refresh;
 $('speak').onclick=()=>{
   if(!('speechSynthesis' in window)){$('notice').textContent='Lecture vocale indisponible.';return;}
   const text=[ $('source-status').textContent, $('battery').textContent, $('notice').textContent, 'Température : '+$('temperature').textContent+' degrés Celsius.', 'Humidité : '+$('humidity').textContent+' pour cent.', 'Pression : '+$('pressure').textContent+' kilopascals.', 'Qualité de l’air : '+$('air-quality').textContent, $('general-summary').textContent, 'Estimations locales expérimentales.', ...Array.from($('daily-forecast').children,a=>a.innerText)].join('. ');
-  speechSynthesis.cancel(); const speech=new SpeechSynthesisUtterance(text); speech.lang='fr-CA'; speech.rate=.85;
+  speechSynthesis.cancel(); const speech=new SpeechSynthesisUtterance(text); speech.lang='fr-CA'; speech.rate=1.5; // Jérôme prefers fast speech
   speech.onerror=()=>{$('notice').textContent='Lecture vocale indisponible.';}; speechSynthesis.speak(speech);
 };
+// ---- Station voice: website -> station speaker (same as the physical buttons) ----
+let voice = null, voiceBusy = false;
+const SAY_DONE = {temperature:'Station : température.', humidity:'Station : humidité.', pressure:'Station : pression.', air:'Station : qualité de l’air.', test:'Station : test de la voix.'};
+function renderVoice() {
+  $('volume-value').textContent = voice ? 'Volume : '+voice.volume_level+' sur 10' : 'Volume : indisponible';
+  $('speed-value').textContent = voice ? 'Vitesse : '+voice.speed_level+' sur 10' : 'Vitesse : indisponible';
+}
+async function voiceRequest(url, body) {
+  const options = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {cache:'no-store'};
+  try {
+    const response = await fetch(url, options);
+    const reply = await response.json();
+    if (!response.ok || !reply.available) return null;
+    voice = reply; renderVoice(); return reply;
+  } catch { return null; }
+}
+const UNAVAILABLE = 'Voix de la station indisponible. Vérifiez que la station est allumée.';
+async function loadVoice() { if (!await voiceRequest('/api/voice')) { voice = null; renderVoice(); } }
+document.querySelectorAll('[data-say]').forEach(button => button.onclick = async () => {
+  const what = button.dataset.say, notice = what === 'test' ? $('voice-notice') : $('station-notice');
+  const reply = await voiceRequest('/api/voice/say', {what});
+  notice.textContent = !reply ? UNAVAILABLE : reply.busy ? 'La station parle déjà. Réessayez dans un instant.' : SAY_DONE[what];
+});
+document.querySelectorAll('[data-step]').forEach(button => button.onclick = async () => {
+  if (voiceBusy) return;
+  voiceBusy = true;
+  try {
+    if (!voice) await loadVoice();
+    if (!voice) { $('voice-notice').textContent = UNAVAILABLE; return; }
+    const key = button.dataset.step, value = Math.max(1, Math.min(10, voice[key] + Number(button.dataset.delta)));
+    const name = key === 'volume_level' ? 'Volume' : 'Vitesse';
+    if (value === voice[key]) { $('voice-notice').textContent = name+' : '+value+' sur 10, '+(value === 10 ? 'maximum.' : 'minimum.'); return; }
+    const reply = await voiceRequest('/api/voice', {[key]: value});
+    $('voice-notice').textContent = reply ? name+' : '+reply[key]+' sur 10.' : UNAVAILABLE;
+  } finally { voiceBusy = false; }
+});
+$('voice-reset').onclick = async () => {
+  const reply = await voiceRequest('/api/voice', {reset:true});
+  $('voice-notice').textContent = reply ? 'Volume et vitesse au maximum : 10 sur 10.' : UNAVAILABLE;
+};
+$('refresh').addEventListener('click', loadVoice);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')loadVoice();});
+loadVoice();
 setInterval(refresh,60000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh();});
 window.addEventListener('online',refresh);

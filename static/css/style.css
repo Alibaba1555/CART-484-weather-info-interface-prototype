@@ -26,3 +26,14 @@ h1,h2{font-size:clamp(30px,3vw,52px);line-height:1.1}.number{font-size:clamp(66p
 /* Four measured quantities: two columns, one on small screens. */
 .dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:600px){.dashboard{grid-template-columns:1fr}}
+
+/* Station voice: website buttons for the station speaker. */
+.station,.voice-settings{padding:14px 0;margin:8px 0 14px}
+.voice-settings{border-top:2px solid var(--border);margin-top:18px}
+.station-buttons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px;margin-top:10px}
+.station-buttons button{min-height:76px;font-size:clamp(26px,2.4vw,38px);font-weight:700}
+.setting{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+.setting p{flex:1 1 100%;font-size:clamp(28px,2.6vw,42px);font-weight:700}
+.setting button{flex:1 1 0;max-width:240px;min-height:76px;font-size:44px;font-weight:700;line-height:1}
+#station-notice,#voice-notice{margin-top:10px;font-size:clamp(24px,2vw,32px)}
+#station-notice:empty,#voice-notice:empty{display:none}
