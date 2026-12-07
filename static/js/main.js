@@ -28,7 +28,7 @@ function render() {
     a.append(h,v,pressure); $('forecast').append(a);
   }
   $('daily-forecast').replaceChildren();
-  $('daily-note').textContent=f.daily.length ? 'Estimations locales expérimentales · probabilités indicatives, non calibrées.' : (f.daily_note || 'Historique insuffisant pour une estimation sur trois jours.');
+  $('daily-note').textContent=f.daily.length ? 'Probabilités indicatives, non calibrées.' : (f.daily_note || 'Historique insuffisant pour une estimation sur trois jours.');
   for (const day of f.daily) {
     const a=document.createElement('article'); a.className='day';
     const h=document.createElement('h3'); h.textContent=new Date(day.date+'T12:00:00Z').toLocaleDateString('fr-CA',{timeZone:'America/Toronto',weekday:'long',day:'numeric',month:'long'});
@@ -56,7 +56,7 @@ async function refresh() {
 $('refresh').onclick=refresh;
 $('speak').onclick=()=>{
   if(!('speechSynthesis' in window)){$('notice').textContent='Lecture vocale indisponible.';return;}
-  const text=[ $('source-status').textContent, $('battery').textContent, $('notice').textContent, 'Température : '+$('temperature').textContent+' degrés Celsius.', 'Humidité : '+$('humidity').textContent+' pour cent.', 'Pression : '+$('pressure').textContent+' kilopascals.', 'Qualité de l’air : '+$('air-quality').textContent, $('general-summary').textContent, 'Estimations locales expérimentales.', ...Array.from($('daily-forecast').children,a=>a.innerText)].join('. ');
+  const text=[ $('source-status').textContent, $('battery').textContent, $('notice').textContent, 'Température : '+$('temperature').textContent+' degrés Celsius.', 'Humidité : '+$('humidity').textContent+' pour cent.', 'Pression : '+$('pressure').textContent+' kilopascals.', 'Qualité de l’air : '+$('air-quality').textContent, $('general-summary').textContent, ...Array.from($('daily-forecast').children,a=>a.innerText)].join('. ');
   speechSynthesis.cancel(); const speech=new SpeechSynthesisUtterance(text); speech.lang='fr-CA'; speech.rate=1.5; // Jérôme prefers fast speech
   speech.onerror=()=>{$('notice').textContent='Lecture vocale indisponible.';}; speechSynthesis.speak(speech);
 };

@@ -89,7 +89,7 @@ def estimate_conditions(rows, recent, day_number):
 
 def forecast(rows, now):
     result = {'hourly': [], 'daily': [], 'summary': 'Historique en cours de collecte.',
-              'note': 'Estimation locale expérimentale · aucune donnée météo externe.'}
+              'note': 'Aucune donnée météo externe.'}
     recent = [r for r in rows if now - 3*3600 <= r['time'] <= now]
     if not recent or now - recent[-1]['time'] > 900:
         result['summary'] = 'Mesures récentes indisponibles.'
