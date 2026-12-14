@@ -1,7 +1,8 @@
 """Five-minute sensor history and conservative experimental local estimates."""
+import logging
 import math
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -45,7 +46,7 @@ def save(path, stats, now):
 def read_history(path, now):
     with connect(path) as con:
         con.execute('DELETE FROM readings WHERE time < ?', (now - RETENTION,))
-        rows = [dict(r) for r in con.execute('SELECT * FROM readings WHERE time >= ? ORDER BY time', (now - 14*86400,))]
+        rows = [dict(r) for r in con.execute('SELECT * FROM readings WHERE time >= ? ORDER BY time', (now - 14*86400,))]  # covers the model's 72 h
         info = dict(con.execute('SELECT COUNT(*) AS count, MIN(time) AS first, MAX(time) AS last FROM readings').fetchone())
     return rows, info
 
@@ -87,9 +88,87 @@ def estimate_conditions(rows, recent, day_number):
             'probability_calibrated': False, 'method': 'local_heuristic_v1'}
 
 
+# ---- Trained model (weather_model_v4) ----
+# The model expects hourly readings in fixed local standard time (UTC-5), with
+# the latest hour and the readings 1, 3, 6, 12, 24, 48 and 72 hours before it.
+LST = timezone(timedelta(hours=-5))
+MODEL_LAGS = (0, 1, 3, 6, 12, 24, 48, 72)
+SLACK = 15 * 60  # a reading counts for an hour if taken within 15 min of it
+_model = {'weights': None, 'failed': False, 'key': None, 'result': None}
+
+
+def hourly_samples(rows, now):
+    """One reading per hour (the one closest to the top of the hour), keyed by LST hour."""
+    best = {}
+    for r in rows:
+        top = round(r['time'] / 3600) * 3600
+        gap = abs(r['time'] - top)
+        if gap <= SLACK and (top not in best or gap < best[top][0]):
+            best[top] = (gap, r)
+    return {datetime.fromtimestamp(t, LST).replace(tzinfo=None): r for t, (_, r) in best.items() if t <= now}
+
+
+def model_forecast(rows, now):
+    """Return the v4 result, or None when the model or 72 h of history is unavailable."""
+    if _model['failed']:
+        return None
+    hours = hourly_samples(rows, now)
+    if not hours:
+        return None
+    latest = max(hours)
+    if now - hours[latest]['time'] > 5400 or any(latest - timedelta(hours=lag) not in hours for lag in MODEL_LAGS):
+        return None
+    if _model['key'] == latest:
+        return _model['result']  # recomputed once per hour, not on every page refresh
+    try:
+        from weather_model_v4.forecast import forecast as run, load_model
+        if _model['weights'] is None:
+            _model['weights'] = load_model()
+        needed = [latest - timedelta(hours=lag) for lag in MODEL_LAGS]
+        inputs = [{'time_lst': str(t), 'temperature_c': hours[t]['temperature'],
+                   'humidity_pct': hours[t]['humidity'], 'pressure_kpa': hours[t]['pressure'] / 10} for t in needed]
+        out = run(inputs, _model['weights'])
+    except Exception:
+        logging.exception('Weather model v4 unavailable; using the local estimate')
+        _model['failed'] = True
+        return None
+    _model['key'], _model['result'] = latest, out
+    return out
+
+
+def _epoch(text):
+    return datetime.fromisoformat(text).replace(tzinfo=LST).timestamp()
+
+
+def from_model(out):
+    hourly = [{'time': _epoch(h['time_lst']), 'temperature': h['temperature_c'], 'pressure': round(h['pressure_kpa'], 1),
+               'humidity': h['humidity_pct'], 'precipitation_probability': h['precip_probability_pct'],
+               'description': h['sky_estimate']} for h in out['next_12_hours']]
+    daily = [{'date': d['date'], 'min': d['min_temperature_c'], 'max': d['max_temperature_c'],
+              'description': d['sky_estimate'], 'precipitation_probability': d['precip_probability_pct'],
+              'probability_calibrated': True, 'method': 'weather_model_v4',
+              'confidence': 'Moyenne' if n == 0 else 'Faible'} for n, d in enumerate(out['next_3_days'])]
+    first, last = hourly[0]['temperature'], hourly[-1]['temperature']
+    trend = 'en hausse' if last - first > 1 else 'en baisse' if first - last > 1 else 'plutôt stable'
+    summary = (f"Dans les 12 prochaines heures : température {trend}, "
+               f"risque de précipitations {out['precip_probability_next_12h_pct']} %. "
+               f"Demain : {daily[0]['description'].lower()}, entre {daily[0]['min']} et {daily[0]['max']} degrés Celsius.")
+    return {'hourly': hourly, 'daily': daily, 'summary': summary, 'method': 'weather_model_v4',
+            'precipitation_probability_12h': out['precip_probability_next_12h_pct'],
+            'note': 'Modèle entraîné sur 74 ans de mesures de l’aéroport Montréal-Trudeau, calculé sur la station.',
+            'probability_note': 'Probabilités de précipitations calibrées sur les observations historiques.'}
+
+
 def forecast(rows, now):
-    result = {'hourly': [], 'daily': [], 'summary': 'Historique en cours de collecte.',
-              'note': 'Aucune donnée météo externe.'}
+    out = model_forecast(rows, now)
+    if out is not None:
+        return from_model(out)
+    return local_forecast(rows, now)
+
+
+def local_forecast(rows, now):
+    result = {'hourly': [], 'daily': [], 'summary': 'Historique en cours de collecte.', 'method': 'local_heuristic_v1',
+              'note': 'Estimation locale en attendant 72 heures de mesures pour le modèle.'}
     recent = [r for r in rows if now - 3*3600 <= r['time'] <= now]
     if not recent or now - recent[-1]['time'] > 900:
         result['summary'] = 'Mesures récentes indisponibles.'

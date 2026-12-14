@@ -25,17 +25,19 @@ function render() {
     const h=document.createElement('h3'); h.textContent=new Date(p.time*1000).toLocaleTimeString('fr-CA',{timeZone:'America/Toronto',hour:'2-digit',minute:'2-digit'});
     const v=document.createElement('strong'); v.textContent=fmt(p.temperature)+' °C';
     const pressure=document.createElement('p'); pressure.textContent=fmt(p.pressure)+' kPa';
-    a.append(h,v,pressure); $('forecast').append(a);
+    a.append(h,v,pressure);
+    if (Number.isFinite(p.precipitation_probability)) { const rain=document.createElement('p'); rain.textContent='Précipitations : '+p.precipitation_probability+' %'; a.append(rain); }
+    $('forecast').append(a);
   }
   $('daily-forecast').replaceChildren();
-  $('daily-note').textContent=f.daily.length ? 'Probabilités indicatives, non calibrées.' : (f.daily_note || 'Historique insuffisant pour une estimation sur trois jours.');
+  $('daily-note').textContent=f.daily.length ? (f.probability_note || 'Probabilités indicatives, non calibrées.') : (f.daily_note || 'Historique insuffisant pour une estimation sur trois jours.');
   for (const day of f.daily) {
     const a=document.createElement('article'); a.className='day';
     const h=document.createElement('h3'); h.textContent=new Date(day.date+'T12:00:00Z').toLocaleDateString('fr-CA',{timeZone:'America/Toronto',weekday:'long',day:'numeric',month:'long'});
     const p=document.createElement('p'); p.className='day-condition'; p.textContent=day.description;
     const v=document.createElement('p'); v.textContent='Minimum : '+fmt(day.min)+' degrés Celsius. Maximum : '+fmt(day.max)+' degrés Celsius.';
     const note=document.createElement('p'); note.textContent='Confiance : '+day.confidence.toLowerCase()+'.';
-    const rain=document.createElement('p'); rain.textContent='Probabilité de précipitations : '+day.precipitation_probability+' % (estimation non calibrée).';
+    const rain=document.createElement('p'); rain.textContent='Probabilité de précipitations : '+day.precipitation_probability+' %'+(day.probability_calibrated ? '.' : ' (estimation non calibrée).');
     a.append(h,p,v,rain,note); $('daily-forecast').append(a);
   }
 }

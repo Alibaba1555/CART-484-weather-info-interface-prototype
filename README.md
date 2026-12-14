@@ -27,7 +27,21 @@ A unique five-minute bucket prevents duplicate rows. A page refresh reads saved 
 The browser checks the saved data every minute. This never contacts Open-Meteo.
 No database or mock sensor is committed to Git. If already tracked, run `git rm --cached sensor.py` first.
 
-## Forecast limits
+## Trained forecast model (weather_model_v4)
+Once the station has 72 hours of regular readings, the forecast comes from `weather_model_v4/`
+(trained on 1953-2026 hourly observations from Montreal-Trudeau airport). It needs no internet,
+no extra packages (Python standard library only) and runs on the Pi itself.
+- Input: one reading per hour (the one closest to the top of the hour, within 15 minutes) at the
+  latest hour and 1, 3, 6, 12, 24, 48 and 72 hours before it, in fixed UTC-5 time. Pressure is sent in kPa.
+- Output on the page: 12 hourly temperatures, pressures and chances of precipitation, plus three days of
+  low/high, sky description and chance of precipitation. These chances are calibrated against historical observations.
+- The model is loaded once (about 6 MB file, roughly 25 MB of memory) and recomputed once per hour.
+- Until 72 hours of history exist, or if one of those eight hourly readings is missing, the page
+  automatically uses the local estimate described below. A reboot gap simply delays the model until the history is complete again.
+- The airport model assumes outdoor readings. Indoor readings will give unrealistic forecasts.
+- Test on the Pi: `cd weather_model_v4 && python3 forecast.py` (example data) and `python3 check_memory.py`.
+
+## Forecast limits (local estimate, used until the model has 72 hours)
 12/24-hour temperature and pressure estimates start after about three hours of regular readings.
 Three-day temperature ranges start after three completed local days with at least 200 samples and 20 covered hours each.
 The recent trend is damped; daily temperature patterns are learned from up to 14 recent days.
@@ -49,8 +63,8 @@ removes an unavailable measurement; it does not change the calculations.
 A future precipitation percentage is still displayed as an **uncalibrated rule
 score**, not a measured or statistically validated probability. We cannot
 measure rainfall in millimetres, verify whether it actually rained, or reliably
-infer cloud cover from these sensors alone. No external weather API or AI model
-is used. All formulas below describe the implemented prototype, not established
+infer cloud cover from these sensors alone. No external weather API or trained model
+is used by this fallback estimate. All formulas below describe the implemented prototype, not established
 meteorological forecasting equations.
 
 ## Inputs, units and timing
