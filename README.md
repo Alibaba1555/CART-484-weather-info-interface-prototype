@@ -27,21 +27,23 @@ A unique five-minute bucket prevents duplicate rows. A page refresh reads saved 
 The browser checks the saved data every minute. This never contacts Open-Meteo.
 No database or mock sensor is committed to Git. If already tracked, run `git rm --cached sensor.py` first.
 
-## Trained forecast model (weather_model_v4)
-Once the station has 72 hours of regular readings, the forecast comes from `weather_model_v4/`
-(trained on 1953-2026 hourly observations from Montreal-Trudeau airport). It needs no internet,
-no extra packages (Python standard library only) and runs on the Pi itself.
-- Input: one reading per hour (the one closest to the top of the hour, within 15 minutes) at the
-  latest hour and 1, 3, 6, 12, 24, 48 and 72 hours before it, in fixed UTC-5 time. Pressure is sent in kPa.
+## Trained forecast model (weather_model_v5)
+The forecast comes from `weather_model_v5/` (trained on 1953-2026 hourly observations from
+Montreal-Trudeau airport). It needs no internet and no extra packages and runs on the Pi itself.
+- It starts with the first reading after switching on and is close to full accuracy after 12 to 24 hours.
+- Outages of up to 24 hours are filled in, so a power cut no longer stops the model.
+- Input: one reading per hour (the one closest to the top of the hour, within 15 minutes) from the last 14 days,
+  in fixed UTC-5 time. Pressure is sent in kPa.
 - Output on the page: 12 hourly temperatures, pressures and chances of precipitation, plus three days of
-  low/high, sky description and chance of precipitation. These chances are calibrated against historical observations.
-- The model is loaded once (about 6 MB file, roughly 25 MB of memory) and recomputed once per hour.
-- Until 72 hours of history exist, or if one of those eight hourly readings is missing, the page
-  automatically uses the local estimate described below. A reboot gap simply delays the model until the history is complete again.
+  low/high, sky description and chance of precipitation.
+- The model is recomputed once per hour. After an error it tries again 10 minutes later.
+- In summer between midnight and 1 a.m. the page lists two days instead of three.
+- Calibration: copy `weather_model_v5/calibration.example.json` to `calibration.json` and set how many degrees
+  the station reads too warm and its height above sea level. This changes the forecast, not the displayed readings.
 - The airport model assumes outdoor readings. Indoor readings will give unrealistic forecasts.
-- Test on the Pi: `cd weather_model_v4 && python3 forecast.py` (example data) and `python3 check_memory.py`.
+- Test on the Pi: `cd weather_model_v5 && python3 forecast.py` (example data) and `python3 check_memory.py`.
 
-## Forecast limits (local estimate, used until the model has 72 hours)
+## Forecast limits (local estimate, used only if the model fails)
 12/24-hour temperature and pressure estimates start after about three hours of regular readings.
 Three-day temperature ranges start after three completed local days with at least 200 samples and 20 covered hours each.
 The recent trend is damped; daily temperature patterns are learned from up to 14 recent days.
