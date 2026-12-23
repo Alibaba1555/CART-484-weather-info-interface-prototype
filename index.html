@@ -30,4 +30,21 @@
 <div class="station-buttons"><button type="button" data-say="test">Tester la voix</button><button type="button" id="voice-reset">Remettre au maximum</button></div>
 <p id="voice-notice" role="status" aria-live="polite"></p>
 </section>
+<section class="online" aria-labelledby="online-title"><h2 id="online-title">Mode en ligne (option)</h2>
+<p class="sub">La station fonctionne toujours sans Internet. Avec cette option, elle télécharge chaque nuit des prévisions publiques pour améliorer les 3 prochains jours. Aucune mesure de la station n’est envoyée.</p>
+<p id="online-status">État : —</p>
+<div id="online-setup">
+<div class="station-buttons"><button type="button" id="online-scan">Chercher les Wi-Fi autour</button><button type="button" id="online-scan-pause" hidden>Chercher en coupant la station 1 minute</button></div>
+<div id="online-choice" hidden><label for="online-list">Choisissez votre Wi-Fi</label>
+<select id="online-list"></select></div>
+<div id="online-name"><label for="online-ssid">Nom de votre Wi-Fi</label>
+<input id="online-ssid" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+<div id="online-secret"><label for="online-password">Mot de passe de votre Wi-Fi</label>
+<input id="online-password" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="online-help">
+<button type="button" id="online-show" aria-pressed="false">Afficher le mot de passe</button></div>
+<p class="sub" id="online-help">À faire une seule fois : la station garde le mot de passe. Vous pouvez le coller depuis votre téléphone. Avec un câble réseau, aucun mot de passe n’est nécessaire.</p>
+</div>
+<div class="station-buttons"><button type="button" id="online-save">Activer le mode en ligne</button><button type="button" id="online-sync" hidden>Mettre à jour maintenant</button><button type="button" id="online-off" hidden>Revenir au mode hors ligne</button><button type="button" id="online-forget" hidden>Oublier ce Wi-Fi</button></div>
+<p id="online-notice" role="status" aria-live="polite"></p>
+</section>
 </main></body></html>

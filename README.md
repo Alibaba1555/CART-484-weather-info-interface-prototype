@@ -24,7 +24,7 @@ Keep exactly one instance of webapp.py running. Start it on boot with your exist
 Closing the Python process or powering off stops recording; missed samples are not fabricated.
 SQLite keeps the last 365 days. Older records are deleted during collection/read access and deleted space is reused.
 A unique five-minute bucket prevents duplicate rows. A page refresh reads saved data; it does not force sensor access.
-The browser checks the saved data every minute. This never contacts Open-Meteo.
+The browser checks the saved data every minute. The phone never contacts Open-Meteo; only the station does, in online mode.
 No database or mock sensor is committed to Git. If already tracked, run `git rm --cached sensor.py` first.
 
 ## Trained forecast model (weather_model_v5)
@@ -42,6 +42,46 @@ Montreal-Trudeau airport). It needs no internet and no extra packages and runs o
   the station reads too warm and its height above sea level. This changes the forecast, not the displayed readings.
 - The airport model assumes outdoor readings. Indoor readings will give unrealistic forecasts.
 - Test on the Pi: `cd weather_model_v5 && python3 forecast.py` (example data) and `python3 check_memory.py`.
+
+## Online mode (optional, off by default)
+The station works without Internet. This option downloads public forecasts from Open-Meteo.com (Canadian, European,
+American and German weather services), corrects them for Montreal, and adjusts the next 36 hours with the station's own
+readings. The page always says which mode is in use. If the last download is more than 5 days old, or anything fails,
+the station uses the offline model again.
+
+Mean error in degrees Celsius at Montreal-Trudeau airport, November 11, 2025 to November 10, 2026 (simulated 3 a.m. updates):
+
+| Forecast | Offline V5 | Updated last night | No update for 3 more nights |
+| --- | --- | --- | --- |
+| Hours 1-12 | 1.36 | 0.89 | 1.31 |
+| Hours 25-48 | 2.98 | 1.25 | 2.05 |
+| Hours 49-72 | 3.24 | 1.48 | 2.43 |
+
+The correction was fitted only on earlier data for this table; the shipped file uses February 2024 to December 9, 2026.
+Errors at the real location have not been measured.
+
+How it connects (`online_sync.py`):
+- A network cable is used whenever one works. The hotspot is not touched.
+- Otherwise, between 3 and 6 a.m., the Pi leaves its hotspot, joins the home Wi-Fi, downloads, and starts the hotspot again.
+  If a phone is connected it waits, and goes ahead at 5 a.m.
+- The hotspot is restarted after every attempt, also after an error. A separate systemd timer restores it after 5 minutes
+  if the program was stopped halfway. If the hotspot still does not start, the Pi restarts, at most once a day.
+- The home Wi-Fi is never joined at start-up, so a power cut always brings back the hotspot.
+- The Wi-Fi password is kept by NetworkManager on the Pi. The page never shows it. It is typed only once: going back to offline mode keeps it, and
+  "Oublier ce Wi-Fi" erases it.
+- "Chercher les Wi-Fi autour" lists the networks the Pi can really receive, so the name does not have to be typed. It first
+  looks while the hotspot runs. If the Wi-Fi chip refuses, the page asks before stopping the hotspot for about a minute.
+- Only the coordinates of the airport are sent. No reading from the station is sent.
+- Needs Raspberry Pi OS with NetworkManager running the hotspot, `iw`, systemd, and webapp.py running as root.
+  With another hotspot program (hostapd), the Wi-Fi is left alone and only a cable works.
+
+First test on the Pi (have a screen and keyboard, or a network cable, in case the hotspot does not return):
+1. `nmcli -t -f NAME,TYPE,DEVICE connection show --active` must list the hotspot as `802-11-wireless`.
+2. `nmcli -g connection.autoconnect connection show "<hotspot name>"` must answer `yes`.
+3. `python3 -m unittest test_online` (simulated Wi-Fi, changes nothing).
+4. Restart the website. On the page, try "Chercher les Wi-Fi autour", choose the Wi-Fi, enter the password and choose "Activer le mode en ligne", then "Mettre à jour maintenant".
+5. Wait for the hotspot, reconnect, and check "Dernière mise à jour réussie". Repeat once with a wrong password.
+Windows test: `python webapp.py --demo --port 5000` uses the computer's own Internet and never changes its Wi-Fi.
 
 ## Forecast limits (local estimate, used only if the model fails)
 12/24-hour temperature and pressure estimates start after about three hours of regular readings.

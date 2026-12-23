@@ -25,8 +25,10 @@ from operator import mul
 from pathlib import Path
 
 if __package__:
+    from .online import combine
     from .station_features import expand
 else:
+    from online import combine
     from station_features import expand
 
 ROOT = Path(__file__).resolve().parent
@@ -146,6 +148,9 @@ class History:
         h.RH = self.RH + [_rh(_normal(self.n0 - lag, self.coef) + self.A[k], self.Td[k]) for lag in more]
         h.K = FULL_HISTORY
         return h
+
+    def temperature(self, lag):
+        return _normal(self.n0 - lag, self.coef) + self.A[lag]
 
     def samples(self, K):
         """The eight v4 samples; hours older than K keep the oldest known departure."""
@@ -324,13 +329,16 @@ def read_rows(rows, calibration):
     return readings, max(readings)
 
 
-def forecast(rows, model, reference_time=None, calibration=None):
+def forecast(rows, model, reference_time=None, calibration=None, download=None, online_params=None):
+    """download: last saved public forecast (see online.py), or None for the offline model alone."""
     calibration = calibration or NO_CALIBRATION
     readings, now = read_rows(rows, calibration)
     if reference_time is not None and not 0 <= (reference_time - now).total_seconds() <= 5400:
         raise ValueError('Latest hourly input is in the future or over 90 minutes old')
     history = History(readings, now, model['clim'])
     out = predict(history, model)
+    if download and online_params:
+        out = combine(out, history, download, online_params)
     hour_cut, day_cut = model['cfg.thresholds']
     hourly = []
     for h in range(12):
@@ -355,6 +363,8 @@ def forecast(rows, model, reference_time=None, calibration=None):
                           precip_probability_pct=round(100 * out['precip_days'][d])))
     return dict(issued_at_lst=str(now), experimental=True, model_version='5.0',
                 history_hours=min(history.K, MAX_HISTORY), filled_hours=history.filled,
+                source=out.get('source', 'offline'), online_age_hours=out.get('online_age_hours'),
+                online_days=out.get('online_days', [False] * 3),
                 mode='full' if history.K >= 12 else 'short_history',
                 precip_probability_next_12h_pct=round(100 * out['precip_12h']),
                 next_12_hours=hourly, next_3_days=daily)

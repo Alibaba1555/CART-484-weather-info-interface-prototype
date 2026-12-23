@@ -8,8 +8,8 @@ import threading
 import time
 from pathlib import Path
 from flask import Flask, jsonify, render_template, request, send_from_directory
+from online_sync import OnlineMode, SyncError
 from weather_store import normalize, save, read_history, forecast, INTERVAL
-# from weather_model_v3.forecast import load_model, forecast
 
 ROOT = Path(__file__).resolve().parent
 
@@ -62,7 +62,7 @@ class DemoVoice:
         return {'ok': True, **self.values, 'speaking': False}
 
 
-def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None):
+def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None, online=None):
     pressure_unit = pressure_unit or "hPa"
     if pressure_unit not in ("kPa", "hPa"):
         raise ValueError("pressure_unit must be kPa or hPa")
@@ -104,6 +104,13 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None):
         while not stop.is_set():
             collect()
             stop.wait(max(1, INTERVAL - time.time() % INTERVAL))
+    online = online or OnlineMode(Path(db_path).parent, demo=demo)
+    def online_worker():
+        while not stop.wait(60):
+            try:
+                online.tick()
+            except Exception:
+                logging.exception('Online mode check failed')
     @app.route('/')
     def home():
         return render_template('index.html')
@@ -118,7 +125,7 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None):
             error = state['error']
             battery = state['battery_pct'] if now - state['battery_time'] <= 900 else None
         latest = rows[-1] if rows else None
-        response = jsonify(battery_pct=battery, current=latest, history=info, forecast=forecast(rows, now), demo=demo,
+        response = jsonify(battery_pct=battery, current=latest, history=info, forecast=forecast(rows, now, online.current()), demo=demo,
                            error=error, stale=not latest or now-latest['time'] > 900,
                            sampled_every_seconds=INTERVAL, retention_days=365)
         response.headers['Cache-Control'] = 'no-store'
@@ -157,6 +164,77 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None):
             return jsonify(error='unknown action'), 400
         return voice_reply(voice.send({'cmd': 'say', 'what': what}))
 
+    # ---- Internet option: status, home Wi-Fi, update now, back to fully offline
+    @app.get('/api/online')
+    def online_get():
+        return jsonify(online.status())
+
+    @app.post('/api/online')
+    def online_set():
+        body = request.get_json(silent=True) or {}
+        if body.get('enabled') is False:
+            if online.busy.locked():
+                return jsonify(error='Mise à jour en cours. Réessayez dans quelques minutes.'), 409
+            online.disable()
+            return jsonify(online.status())
+        ssid, password = body.get('ssid', ''), body.get('password', '')
+        if not isinstance(ssid, str) or not isinstance(password, str):
+            return jsonify(error='Nom ou mot de passe invalide.'), 400
+        if online.busy.locked():
+            return jsonify(error='Mise à jour en cours. Réessayez dans quelques minutes.'), 409
+        try:
+            online.configure(ssid, password)
+        except SyncError as error:
+            return jsonify(error=str(error)), 400
+        return jsonify(online.status())
+
+    @app.post('/api/online/sync')
+    def online_sync_now():
+        if request.get_json(silent=True) is None:
+            return jsonify(error='Requête invalide.'), 400
+        if not online.status()['enabled']:
+            return jsonify(error='Activez d’abord le mode en ligne.'), 400
+        def later():
+            time.sleep(4)      # let the phone receive this answer before the hotspot stops
+            online.sync(force=True)
+        threading.Thread(target=later, daemon=True).start()
+        return jsonify(started=True)
+
+    @app.post('/api/online/scan')
+    def online_scan():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error='Requête invalide.'), 400
+        if body.get('pause') is True:
+            def later():
+                time.sleep(4)      # let the phone receive this answer first
+                try:
+                    online.look_around(pause=True)
+                except SyncError as error:
+                    online.remember(last_error=str(error))
+                except Exception:
+                    logging.exception('Wi-Fi search failed')
+            threading.Thread(target=later, daemon=True).start()
+            return jsonify(started=True)
+        try:
+            needs_pause = online.look_around()
+        except SyncError as error:
+            return jsonify(error=str(error)), 409
+        return jsonify(needs_pause=needs_pause, **online.status())
+
+    @app.post('/api/online/forget')
+    def online_forget():
+        if request.get_json(silent=True) is None:
+            return jsonify(error='Requête invalide.'), 400
+        if online.busy.locked():
+            return jsonify(error='Mise à jour en cours. Réessayez dans quelques minutes.'), 409
+        try:
+            online.forget_wifi()
+        except SyncError as error:
+            return jsonify(error=str(error)), 400
+        return jsonify(online.status())
+
+    app.extensions['weather_online'] = online_worker
     app.extensions['weather_collect'] = collect
     app.extensions['weather_worker'] = worker
     app.extensions['weather_stop'] = stop
@@ -177,6 +255,7 @@ if __name__ == '__main__':
     app = create_app(load_sensor(path), ROOT/'data'/('weather-demo.db' if args.demo else 'weather.db'), args.demo, args.pressure_unit,
                      None if args.demo else StationVoice(args.voice_port))
     threading.Thread(target=app.extensions['weather_worker'], daemon=True).start()
+    threading.Thread(target=app.extensions['weather_online'], daemon=True).start()
     try:
         app.run(host='0.0.0.0', port=args.port, use_reloader=False)
     finally:

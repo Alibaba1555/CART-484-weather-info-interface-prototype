@@ -37,3 +37,14 @@ h1,h2{font-size:clamp(30px,3vw,52px);line-height:1.1}.number{font-size:clamp(66p
 .setting button{flex:1 1 0;max-width:240px;min-height:76px;font-size:44px;font-weight:700;line-height:1}
 #station-notice,#voice-notice{margin-top:10px;font-size:clamp(24px,2vw,32px)}
 #station-notice:empty,#voice-notice:empty{display:none}
+
+/* Internet option. */
+[hidden]{display:none!important}
+.online{border-top:2px solid var(--border);padding:14px 0;margin:18px 0 14px}
+#online-status{font-size:clamp(26px,2.4vw,38px);font-weight:700;margin-top:12px}
+.online label{font-size:clamp(26px,2.2vw,34px);font-weight:700;margin-top:16px}
+.online input,.online select{max-width:640px;min-height:68px;font-size:28px;border-color:var(--border)}
+#online-show{margin-top:12px}
+#online-notice{margin-top:10px;font-size:clamp(24px,2vw,32px)}
+#online-notice:empty{display:none}
+.online select{display:block;width:100%;margin-top:7px;padding:12px;background:var(--panel);color:var(--text);border:2px solid var(--border);border-radius:8px;font-family:inherit}

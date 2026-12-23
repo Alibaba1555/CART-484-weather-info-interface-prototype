@@ -108,7 +108,7 @@ def hourly_samples(rows, now):
     return {datetime.fromtimestamp(t, LST).replace(tzinfo=None): r for t, (_, r) in best.items() if t <= now}
 
 
-def model_forecast(rows, now):
+def model_forecast(rows, now, download=None):
     """Return the v5 result, or None when there is no recent reading or the model failed."""
     if not rows or now - rows[-1]['time'] > 5400:
         return None
@@ -119,7 +119,7 @@ def model_forecast(rows, now):
         # instead of waiting for the next full hour.
         latest = datetime.fromtimestamp(now // 3600 * 3600, LST).replace(tzinfo=None)
         hours[latest] = rows[-1]
-    key = (latest, hours[latest]['time'])
+    key = (latest, hours[latest]['time'], download['fetched_at'] if download else None)
     if _model['key'] == key:
         return _model['result']  # recomputed once per hour, not on every page refresh
     if now < _model['retry_at']:
@@ -130,7 +130,17 @@ def model_forecast(rows, now):
             _model['weights'] = load_model()
         inputs = [{'time_lst': str(t), 'temperature_c': r['temperature'],
                    'humidity_pct': r['humidity'], 'pressure_kpa': r['pressure'] / 10} for t, r in hours.items()]
-        out = run(inputs, _model['weights'], calibration=load_calibration())
+        online = None
+        if download:
+            try:
+                from weather_model_v5.online import load_params
+                online = load_params()
+                out = run(inputs, _model['weights'], calibration=load_calibration(), download=download, online_params=online)
+            except Exception:
+                logging.exception('Online correction failed; using the offline model')
+                online = None
+        if online is None:
+            out = run(inputs, _model['weights'], calibration=load_calibration())
     except Exception:
         logging.exception('Weather model v5 unavailable; using the local estimate, retrying in 10 minutes')
         _model['retry_at'] = now + RETRY
@@ -152,7 +162,8 @@ def from_model(out, now):
     daily = [{'date': d['date'], 'min': d['min_temperature_c'], 'max': d['max_temperature_c'],
               'description': d['sky_estimate'], 'precipitation_probability': d['precip_probability_pct'],
               'probability_calibrated': True, 'method': 'weather_model_v5',
-              'confidence': 'Moyenne' if n == 0 and not short else 'Faible'} for n, d in enumerate(out['next_3_days'])
+              'confidence': ('Bonne' if n == 0 and out['online_age_hours'] < 48 else 'Moyenne') if out['online_days'][n]
+                            else 'Moyenne' if n == 0 and not short else 'Faible'} for n, d in enumerate(out['next_3_days'])
              # In summer, between midnight and 1 a.m., the model's first day is already today.
              if d['date'] > today.isoformat()]
     first, last = hourly[0]['temperature'], hourly[-1]['temperature']
@@ -160,6 +171,16 @@ def from_model(out, now):
     summary = (f"Dans les 12 prochaines heures : température {trend}, "
                f"risque de précipitations {out['precip_probability_next_12h_pct']} %. "
                f"Demain : {daily[0]['description'].lower()}, entre {daily[0]['min']} et {daily[0]['max']} degrés Celsius.")
+    if out['source'] == 'online':
+        hours_old = round(out['online_age_hours'])
+        age = ('il y a moins d’une heure' if hours_old < 1 else 'il y a 1 heure' if hours_old == 1
+               else f'il y a {hours_old} heures' if hours_old < 48 else f'il y a {hours_old // 24} jours')
+        return {'hourly': hourly, 'daily': daily, 'summary': summary, 'method': 'weather_model_v5_online',
+                'precipitation_probability_12h': out['precip_probability_next_12h_pct'],
+                'history_hours': out['history_hours'], 'filled_hours': out['filled_hours'],
+                'online_age_hours': out['online_age_hours'],
+                'note': f'Mode en ligne : prévisions publiques téléchargées {age}, corrigées avec les mesures de la station.',
+                'probability_note': 'Prévisions publiques d’Open-Meteo.com, corrigées pour Montréal.'}
     return {'hourly': hourly, 'daily': daily, 'summary': summary, 'method': 'weather_model_v5',
             'precipitation_probability_12h': out['precip_probability_next_12h_pct'],
             'history_hours': out['history_hours'], 'filled_hours': out['filled_hours'],
@@ -168,8 +189,8 @@ def from_model(out, now):
             'probability_note': 'Probabilités de précipitations calibrées sur les observations historiques.'}
 
 
-def forecast(rows, now):
-    out = model_forecast(rows, now)
+def forecast(rows, now, download=None):
+    out = model_forecast(rows, now, download)
     if out is not None:
         return from_model(out, now)
     return local_forecast(rows, now)
