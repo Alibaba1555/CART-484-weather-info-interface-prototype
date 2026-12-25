@@ -126,11 +126,25 @@ def parse_iw(text):
     return found
 
 
+def _fields(line):
+    """Split a line of `nmcli -t`. Inside a value, nmcli puts a backslash before ':' and before a backslash."""
+    parts, now, chars = [], '', iter(line)
+    for c in chars:
+        if c == '\\':
+            now += next(chars, '')
+        elif c == ':':
+            parts.append(now)
+            now = ''
+        else:
+            now += c
+    return parts + [now]
+
+
 def parse_nmcli(text):
     """Same, from `nmcli -t -f SSID,SIGNAL,SECURITY device wifi list`."""
     found = []
-    for line in text.splitlines():
-        parts = [re.sub(r'\\(.)', r'\1', p) for p in re.split(r'(?<!\\):', line)]
+    for line in text.split('\n'):
+        parts = _fields(line)
         if len(parts) == 3 and parts[1].isdigit():
             safe = parts[2].strip() not in ('', '--')
             found.append((parts[0], int(parts[1]), safe, '802.1X' not in parts[2] and 'WEP' not in parts[2]))
@@ -159,8 +173,9 @@ class Wifi:
 
     @staticmethod
     def _run(args, timeout=30):
-        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
-                              env={**os.environ, 'LC_ALL': 'C'})
+        # English words, but in UTF-8: with plain "C", nmcli writes "J?r?me" for "Jérôme".
+        done = subprocess.run(args, capture_output=True, encoding='utf-8', errors='replace', timeout=timeout,
+                              env={**os.environ, 'LC_ALL': 'C.UTF-8', 'LANGUAGE': ''})
         return done.returncode, done.stdout
 
     def ok(self, *args, timeout=30):
@@ -194,26 +209,37 @@ class Wifi:
             return None
         return self.out('iw', 'dev', device, 'station', 'dump').count('Station ')
 
-    def ssid(self, uuid):
-        return self.out('nmcli', '-g', '802-11-wireless.ssid', 'connection', 'show', uuid).strip()
+    def device(self):
+        """The Wi-Fi device, or None if NetworkManager cannot use it."""
+        for line in self.out('nmcli', '-t', '-f', 'DEVICE,TYPE,STATE', 'device', 'status').splitlines():
+            parts = _fields(line)
+            if len(parts) == 3 and parts[1] == 'wifi' and parts[2] not in ('unmanaged', 'unavailable'):
+                return parts[0]
+        return None
+
+    def ssid(self, connection):
+        return self.out('nmcli', '-e', 'no', '-g', '802-11-wireless.ssid', 'connection', 'show', connection).rstrip('\n')
 
     def scan_with_hotspot(self, uuid, device):
         """Look around while the hotspot runs. Many Wi-Fi chips refuse: then the list is empty."""
         found = parse_iw(self.out('iw', 'dev', device, 'scan', 'ap-force', timeout=20))
         return tidy(found, self.ssid(uuid))
 
+    def scan(self, device, own=''):
+        """Look around while no hotspot runs."""
+        ask = ('nmcli', '-t', '-f', 'SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list', 'ifname', device, '--rescan')
+        return tidy(parse_nmcli(self.out(*ask, 'yes', timeout=40) or self.out(*ask, 'no')), own)
+
     def scan_alone(self, uuid, device):
-        """Look around with the hotspot stopped."""
+        """Stop the hotspot, then look around."""
         self.ok('nmcli', 'connection', 'down', 'uuid', uuid)
-        found = parse_nmcli(self.out('nmcli', '-t', '-f', 'SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list',
-                                     'ifname', device, '--rescan', 'yes', timeout=40))
-        return tidy(found, self.ssid(uuid))
+        return self.scan(device, self.ssid(uuid))
 
     def saved(self):
         return self.ok('nmcli', 'connection', 'show', HOME)
 
     def name(self):
-        return self.out('nmcli', '-g', '802-11-wireless.ssid', 'connection', 'show', HOME).strip()
+        return self.ssid(HOME)
 
     def save(self, ssid, password):
         self.forget()
@@ -416,8 +442,13 @@ class OnlineMode:
             else:
                 spot = self.wifi.hotspot()
                 if spot is None:
-                    raise SyncError('Recherche impossible sur cette station. Écrivez le nom du Wi-Fi.')
-                if not pause:
+                    # The Pi has joined a Wi-Fi, or its hotspot is off: looking around interrupts nothing.
+                    device = self.wifi.device()
+                    if device is None:
+                        logging.warning('NetworkManager has no usable Wi-Fi device')
+                        raise SyncError('Cette station ne peut ni chercher ni changer de Wi-Fi. Utilisez un câble réseau.')
+                    nets = self.wifi.scan(device)
+                elif not pause:
                     nets = self.wifi.scan_with_hotspot(*spot)
                     if not nets:
                         return True

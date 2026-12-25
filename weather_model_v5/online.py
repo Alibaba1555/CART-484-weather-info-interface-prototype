@@ -2,15 +2,19 @@
 
 Input: the last forecast downloaded from Open-Meteo (four weather services) plus the
 station's own readings. Output: the same fields as the offline model. Hours that the
-download no longer covers well keep the offline model's values. Standard library only.
+download no longer covers well keep the offline model's values. Readings that cannot be
+outdoor air (station indoors or in full sun) are not used. Standard library only.
 """
 import json
 import math
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MODELS = ('gem_seamless', 'ecmwf_ifs025', 'gfs_seamless', 'icon_seamless')
 VARIABLES = ('temperature_2m', 'precipitation', 'cloud_cover')
+EPOCH = datetime(1970, 1, 1)
+USUAL_HUMIDITY = 70.     # used when the station's own reading is set aside
 
 
 def load_params(path=None):
@@ -80,8 +84,7 @@ class Download:
 
 
 def _day_of_year(hour):
-    from datetime import datetime, timedelta
-    t = datetime(1970, 1, 1) + timedelta(hours=hour)
+    t = EPOCH + timedelta(hours=hour)
     return (t - datetime(t.year, 1, 1)).total_seconds() / 86400
 
 
@@ -102,11 +105,51 @@ def _sky(p1, p2):
     return [1 - p1, p1 - p2, p2]
 
 
-def combine(out, history, saved, params):
-    """Replace offline values by corrected online ones where they are better. Returns a new dict."""
+def screen(readings, now, saved, params):
+    """Set aside readings that cannot be outdoor air.
+
+    readings: {time: (temperature, humidity, pressure)}. An hour whose temperature is further from the
+    corrected public forecast than params['station_gap'] takes the forecast's temperature and a usual
+    humidity. The pressure is kept: it is the same indoors. Returns (readings, None), or
+    (readings, {'measured', 'expected'}) when the latest reading itself was set aside.
+    """
+    d = Download(saved, params)
+    if not _fresh(d, _hour(now), params):
+        return readings, None
+    kept, unknown, doubt = {}, [], None
+    for when, (t, rh, p) in readings.items():
+        hour = _hour(when)
+        guess = d.temperature(hour)
+        if guess is None:
+            unknown.append(when)
+        elif abs(t - guess) > params['station_gap'][d.lead_class(hour) - 1]:
+            if when == now:
+                doubt = {'measured': t, 'expected': guess}
+            t, rh = guess, USUAL_HUMIDITY
+        kept[when] = (t, rh, p)
+    if doubt:
+        for when in unknown:      # older than the download: cannot be checked, so not trusted either
+            del kept[when]
+    return kept, doubt
+
+
+def _hour(when):
+    return int((when - EPOCH).total_seconds() // 3600)
+
+
+def _fresh(download, hour, params):
+    return -2 <= hour - download.fetched < 24 * params['max_age_days']
+
+
+def combine(out, history, saved, params, trust_station=True):
+    """Replace offline values by corrected online ones where they are better. Returns a new dict.
+
+    trust_station=False: the latest reading was set aside (see `screen`). The public forecast is then
+    used alone, for as long as it covers the hour.
+    """
     d, n0 = Download(saved, params), history.n0
     age = n0 - d.fetched
-    if not -2 <= age < 24 * params['max_age_days']:
+    if not _fresh(d, n0, params):
         return dict(out, source='offline')
     k = min(int(max(0, age) // 24), len(params['nowcast']) - 1)
     raw = [d.temperature(n0 + h) for h in range(1, 97)]
@@ -118,12 +161,13 @@ def combine(out, history, saved, params):
         guess = d.temperature(n0 - lag)
         j = min(lag, history.K)
         t = history.temperature(j)
-        errors.append(0. if guess is None else t - guess)
+        errors.append(0. if guess is None or not trust_station else t - guess)
     new = dict(out)
     hourly = []
     for h in range(1, 97):
         N = d.lead_class(n0 + h)
-        if raw[h - 1] is None or N > params['max_lead_class'] or (h <= 12 and k > params['max_age_first_12h']):
+        too_old = h <= 12 and k > params['max_age_first_12h'] and trust_station
+        if raw[h - 1] is None or N > params['max_lead_class'] or too_old:
             hourly.append(None)
         else:
             hourly.append(raw[h - 1] + _dot(_nowcast(params['nowcast'][k], h), [1.] + errors))
@@ -154,7 +198,7 @@ def combine(out, history, saved, params):
     rhz = (history.RH[0] - 70) / 25
     dp3 = history.P[0] - history.P[min(3, history.K)]
     precip, cloud = list(out['precip_hourly']), list(out['cloud_hourly'])
-    if k <= params['max_age_rain_12h']:
+    if k <= params['max_age_rain_12h'] or not trust_station:
         rain = [d.rain(n0 + h) for h in range(0, 14)]
         cc = [d.cloud(n0 + h) for h in range(0, 14)]
         if all(rain):
@@ -163,7 +207,7 @@ def combine(out, history, saved, params):
                 x = [1., rain[h][0], rain[h][1], (rain[h - 1][1] + rain[h + 1][1]) / 2, rhz * f, dp3 * f]
                 value = _sig(_dot(params['wet_hour'][d.lead_class(n0 + h) - 1], x))
                 # The first two hours: the station's own model is as good, so average the two.
-                precip[h - 1] = (value + precip[h - 1]) / 2 if h <= 2 else value
+                precip[h - 1] = (value + precip[h - 1]) / 2 if h <= 2 and trust_station else value
             r = rain[1:13]
             x = [1., sum(v[0] for v in r) / 12, sum(v[1] for v in r) / 12, max(v[1] for v in r), rhz, dp3]
             new['precip_12h'] = max(_sig(_dot(params['wet_12h'][d.lead_class(n0 + 6) - 1], x)), max(precip))

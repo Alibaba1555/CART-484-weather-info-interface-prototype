@@ -4,6 +4,7 @@
 "max_lead_class": 7,
 "max_age_first_12h": 3,
 "max_age_rain_12h": 1,
+"station_gap": [8, 8, 8, 10, 10, 12, 15],
 "temperature": [
 [
 0.3044,

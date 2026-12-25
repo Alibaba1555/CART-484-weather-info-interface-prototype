@@ -153,6 +153,11 @@ def _epoch(text):
     return datetime.fromisoformat(text).replace(tzinfo=LST).timestamp()
 
 
+def _degrees(value):
+    n = round(value)
+    return f'{n} degré' + ('s' if abs(n) > 1 else '')
+
+
 def from_model(out, now):
     short = out['mode'] == 'short_history'
     today = datetime.fromtimestamp(now, ZONE).date()
@@ -175,11 +180,18 @@ def from_model(out, now):
         hours_old = round(out['online_age_hours'])
         age = ('il y a moins d’une heure' if hours_old < 1 else 'il y a 1 heure' if hours_old == 1
                else f'il y a {hours_old} heures' if hours_old < 48 else f'il y a {hours_old // 24} jours')
+        aside = out.get('station_set_aside')
+        if aside:
+            note = (f"Mode en ligne : prévisions publiques téléchargées {age}. Les mesures de la station ne sont pas "
+                    f"utilisées pour la prévision : elle indique {_degrees(aside['measured'])}, alors qu’il devrait faire "
+                    f"environ {_degrees(aside['expected'])} dehors. Elle est peut-être à l’intérieur ou en plein soleil.")
+        else:
+            note = f'Mode en ligne : prévisions publiques téléchargées {age}, corrigées avec les mesures de la station.'
         return {'hourly': hourly, 'daily': daily, 'summary': summary, 'method': 'weather_model_v5_online',
                 'precipitation_probability_12h': out['precip_probability_next_12h_pct'],
                 'history_hours': out['history_hours'], 'filled_hours': out['filled_hours'],
                 'online_age_hours': out['online_age_hours'],
-                'note': f'Mode en ligne : prévisions publiques téléchargées {age}, corrigées avec les mesures de la station.',
+                'note': note, 'station_set_aside': bool(aside),
                 'probability_note': 'Prévisions publiques d’Open-Meteo.com, corrigées pour Montréal.'}
     return {'hourly': hourly, 'daily': daily, 'summary': summary, 'method': 'weather_model_v5',
             'precipitation_probability_12h': out['precip_probability_next_12h_pct'],

@@ -40,7 +40,8 @@ Montreal-Trudeau airport). It needs no internet and no extra packages and runs o
 - In summer between midnight and 1 a.m. the page lists two days instead of three.
 - Calibration: copy `weather_model_v5/calibration.example.json` to `calibration.json` and set how many degrees
   the station reads too warm and its height above sea level. This changes the forecast, not the displayed readings.
-- The airport model assumes outdoor readings. Indoor readings will give unrealistic forecasts.
+- The airport model assumes outdoor readings. Indoor readings will give unrealistic forecasts. Offline, the station cannot
+  notice this. In online mode it can (see below).
 - Test on the Pi: `cd weather_model_v5 && python3 forecast.py` (example data) and `python3 check_memory.py`.
 
 ## Online mode (optional, off by default)
@@ -71,13 +72,27 @@ How it connects (`online_sync.py`):
   "Oublier ce Wi-Fi" erases it.
 - "Chercher les Wi-Fi autour" lists the networks the Pi can really receive, so the name does not have to be typed. It first
   looks while the hotspot runs. If the Wi-Fi chip refuses, the page asks before stopping the hotspot for about a minute.
+  When the Pi has joined another Wi-Fi instead of running its hotspot, the list appears directly.
 - Only the coordinates of the airport are sent. No reading from the station is sent.
+
+Station indoors or in full sun: when the reading is more than 8 degrees Celsius away from the public forecast for the same
+hour (10 to 12 for a download that is three to five days old), it is not used and the page says so. The displayed reading
+does not change. The pressure is still used. Checked on airport data:
+- February 2024 to December 2026: 1 of 24,983 real outdoor readings would have been set aside with nightly updates, and 21
+  after four missed nights.
+- November 11, 2025 to November 10, 2026, simulated station in a room at 22 degrees: the error of hours 1-12 falls from 6.8
+  to 1.3 degrees Celsius (December to February: from 13.3 to 1.2). In summer a room is about as warm as the air outside, so
+  the check seldom acts and little changes.
+
+Requirements:
 - Needs Raspberry Pi OS with NetworkManager running the hotspot, `iw`, systemd, and webapp.py running as root.
   With another hotspot program (hostapd), the Wi-Fi is left alone and only a cable works.
 
 First test on the Pi (have a screen and keyboard, or a network cable, in case the hotspot does not return):
+The station must be running its own hotspot, as at Jérôme's home. If the Pi is on your home Wi-Fi, the update works but the
+switch between the two is not tested.
 1. `nmcli -t -f NAME,TYPE,DEVICE connection show --active` must list the hotspot as `802-11-wireless`.
-2. `nmcli -g connection.autoconnect connection show "<hotspot name>"` must answer `yes`.
+2. `nmcli -g 802-11-wireless.mode,connection.autoconnect connection show "<hotspot name>"` must answer `ap` and `yes`.
 3. `python3 -m unittest test_online` (simulated Wi-Fi, changes nothing).
 4. Restart the website. On the page, try "Chercher les Wi-Fi autour", choose the Wi-Fi, enter the password and choose "Activer le mode en ligne", then "Mettre à jour maintenant".
 5. Wait for the hotspot, reconnect, and check "Dernière mise à jour réussie". Repeat once with a wrong password.

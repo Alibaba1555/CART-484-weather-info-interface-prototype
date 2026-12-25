@@ -25,10 +25,10 @@ from operator import mul
 from pathlib import Path
 
 if __package__:
-    from .online import combine
+    from .online import combine, screen
     from .station_features import expand
 else:
-    from online import combine
+    from online import combine, screen
     from station_features import expand
 
 ROOT = Path(__file__).resolve().parent
@@ -335,10 +335,13 @@ def forecast(rows, model, reference_time=None, calibration=None, download=None, 
     readings, now = read_rows(rows, calibration)
     if reference_time is not None and not 0 <= (reference_time - now).total_seconds() <= 5400:
         raise ValueError('Latest hourly input is in the future or over 90 minutes old')
+    doubt = None
+    if download and online_params:
+        readings, doubt = screen(readings, now, download, online_params)
     history = History(readings, now, model['clim'])
     out = predict(history, model)
     if download and online_params:
-        out = combine(out, history, download, online_params)
+        out = combine(out, history, download, online_params, trust_station=doubt is None)
     hour_cut, day_cut = model['cfg.thresholds']
     hourly = []
     for h in range(12):
@@ -365,6 +368,7 @@ def forecast(rows, model, reference_time=None, calibration=None, download=None, 
                 history_hours=min(history.K, MAX_HISTORY), filled_hours=history.filled,
                 source=out.get('source', 'offline'), online_age_hours=out.get('online_age_hours'),
                 online_days=out.get('online_days', [False] * 3),
+                station_set_aside=doubt and {k: round(v, 1) for k, v in doubt.items()},
                 mode='full' if history.K >= 12 else 'short_history',
                 precip_probability_next_12h_pct=round(100 * out['precip_12h']),
                 next_12_hours=hourly, next_3_days=daily)

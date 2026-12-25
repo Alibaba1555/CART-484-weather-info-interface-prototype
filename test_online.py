@@ -1,16 +1,19 @@
 """Tests of the Internet option with a simulated Wi-Fi. Run: python3 -m unittest test_online"""
 import json
 import logging
+import shutil
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import online_sync as S
+import weather_store
+from weather_model_v5.online import load_params, screen
 
 logging.disable(logging.CRITICAL)
-AP = 'ap-uuid'
+AP, OTHER = 'ap-uuid', 'other-uuid'      # the station's hotspot, and a Wi-Fi the Pi has joined by itself
 IW = """BSS aa:bb:cc:dd:ee:01(on wlan0)
 \tcapability: ESS Privacy ShortSlotTime (0x0411)
 \tsignal: -48.00 dBm
@@ -39,7 +42,9 @@ BSS aa:bb:cc:dd:ee:05(on wlan0)
 \tSSID: \\x00\\x00\\x00
 \tRSN:\t * Version: 1
 """
-NMCLI = 'Chez\\: nous:71:WPA2\n:60:WPA2\nBureau:90:WPA2 802.1X\nOuvert:30:\nMeteo:99:WPA2\n'
+# copied from a real nmcli 1.46
+NMCLI = 'Bureau:90:WPA2 802.1X\n:88:WPA2\nMaison de Jérôme:70:WPA2\nChez\\: nous\\\\:61:WPA2\nMaison de Jérôme:35:WPA2\nOuvert:30:\nMeteo:99:WPA2\n'
+DEVICES = 'wlan0:wifi:connected\np2p-dev-wlan0:wifi-p2p:disconnected\neth0:ethernet:unavailable\nlo:loopback:connected (externally)\n'
 
 
 def reply(now):
@@ -55,8 +60,9 @@ def reply(now):
 class FakePi:
     """Just enough nmcli / iw / systemd to follow what happens to the Wi-Fi."""
 
-    def __init__(self, managed=True, phones=0, home_works=True, hotspot_failures=0, systemd=True, autoconnect='yes'):
-        self.active, self.home, self.log = AP, None, []
+    def __init__(self, managed=True, phones=0, home_works=True, hotspot_failures=0, systemd=True, autoconnect='yes',
+                 joined=False):
+        self.active, self.home, self.log = OTHER if joined else AP, None, []
         self.managed, self.phones, self.home_works = managed, phones, home_works
         self.failures, self.systemd, self.autoconnect = hotspot_failures, systemd, autoconnect
         self.watchdog = self.rebooted = self.live_scan = False
@@ -66,6 +72,8 @@ class FakePi:
         a = ' '.join(args)
         if 'show --active' in a:
             return 0, f'{self.active}:802-11-wireless:wlan0\nx:loopback:lo\n' if self.managed else 'x:loopback:lo\n'
+        if 'device status' in a:
+            return 0, DEVICES if self.managed else DEVICES.replace('wlan0:wifi:connected', 'wlan0:wifi:unmanaged')
         if '802-11-wireless.mode' in a:
             return 0, 'ap\n' if args[-1] == AP else 'infrastructure\n'
         if 'connection.autoconnect connection show' in a:
@@ -75,7 +83,7 @@ class FakePi:
         if ' scan ap-force' in a:
             return (0, IW) if self.live_scan else (240, '')
         if 'device wifi list' in a:
-            return (0, NMCLI) if self.active is None else (0, 'Meteo:90:WPA2\n')
+            return 0, 'Meteo:90:WPA2\n' if self.active == AP else NMCLI
         if 'connection down' in a:
             self.active = None
             return 0, ''
@@ -274,7 +282,28 @@ class OnlineTest(unittest.TestCase):
         self.assertFalse(pi.touched_wifi())
         self.assertFalse(mode.look_around(pause=True))
         self.back(pi)
-        self.assertEqual([n['name'] for n in mode.status()['networks']], ['Chez: nous', 'Ouvert'])
+        self.assertEqual([n['name'] for n in mode.status()['networks']], ['Maison de Jérôme', 'Chez: nous\\', 'Ouvert'])
+
+    def test_search_when_the_pi_has_joined_a_wifi(self):
+        for pause in (False, True):
+            pi = FakePi(joined=True)                   # no hotspot is running
+            mode = self.make(pi)
+            self.assertFalse(mode.look_around(pause=pause))
+            self.assertEqual([(n['name'], n['password']) for n in mode.status()['networks']],
+                             [('Meteo', True), ('Maison de Jérôme', True), ('Chez: nous\\', True), ('Ouvert', False)])
+            self.assertEqual(pi.active, OTHER)
+            self.assertFalse(pi.touched_wifi() or pi.watchdog)
+
+    def test_nothing_found(self):
+        pi = FakePi(joined=True)
+        mode = self.make(pi)
+        mode.wifi.scan = lambda device, own='': []
+        self.assertFalse(mode.look_around())
+        self.assertEqual(mode.status()['networks'], [])
+
+    @unittest.skipUnless(shutil.which('sh'), 'needs a Unix shell')
+    def test_accents_survive_the_command_line(self):
+        self.assertEqual(S.Wifi._run(['sh', '-c', 'printf "%s %s" "$LC_ALL" "$1"', 'x', 'Jérôme']), (0, 'C.UTF-8 Jérôme'))
 
     def test_search_crash_restores_hotspot(self):
         pi = FakePi()
@@ -290,9 +319,9 @@ class OnlineTest(unittest.TestCase):
         self.assertFalse(mode.busy.locked())
 
     def test_search_without_protection_or_networkmanager(self):
-        for pi in (FakePi(systemd=False), FakePi(managed=False)):
+        for pi, words in ((FakePi(systemd=False), 'protection'), (FakePi(managed=False), 'câble')):
             mode = self.make(pi)
-            with self.assertRaises(S.SyncError):
+            with self.assertRaisesRegex(S.SyncError, words):
                 mode.look_around(pause=True)
             self.assertFalse(pi.touched_wifi())
 
@@ -310,6 +339,61 @@ class OnlineTest(unittest.TestCase):
         for ssid, password in (('x' * 33, ''), ('ok', 'short'), ('a\nb', '')):
             with self.assertRaises(S.SyncError):
                 mode.configure(ssid, password)
+
+
+class StationIndoorsTest(unittest.TestCase):
+    """A reading that cannot be outdoor air must not bend the public forecast (1 degree everywhere here)."""
+    now = datetime(2026, 12, 23, 16)                                   # local standard time
+
+    def setUp(self):
+        self.utc = (self.now - datetime(1970, 1, 1)).total_seconds() + 5 * 3600
+        times, data = S.check(reply(self.utc))
+        self.saved = dict(fetched_at=self.utc - 720, times=times, hourly=data)
+
+    def screen(self, temperatures, saved=None):
+        readings = {self.now - timedelta(hours=lag): (t, 35., 101.7) for lag, t in temperatures.items()}
+        kept, doubt = screen(readings, self.now, saved or self.saved, load_params())
+        return {int((self.now - when).total_seconds() // 3600): v for when, v in kept.items()}, doubt
+
+    def test_outdoor_readings_are_used(self):
+        kept, doubt = self.screen({0: 4., 1: 3., 2: -4., 60: 24.})     # 60 h ago: older than the download
+        self.assertIsNone(doubt)
+        self.assertEqual({lag: v[0] for lag, v in kept.items()}, {0: 4., 1: 3., 2: -4., 60: 24.})
+
+    def test_indoor_readings_are_set_aside(self):
+        kept, doubt = self.screen({0: 24., 1: 24., 60: 24.})
+        self.assertEqual(doubt['measured'], 24.)
+        self.assertAlmostEqual(doubt['expected'], 1., delta=1.5)
+        self.assertEqual(sorted(kept), [0, 1])                          # what cannot be checked is dropped
+        for t, rh, p in kept.values():
+            self.assertAlmostEqual(t, 1., delta=1.5)
+            self.assertEqual((rh, p), (70., 101.7))                     # the pressure is the same indoors
+
+    def test_back_outside(self):
+        kept, doubt = self.screen({0: 2., 1: 24., 2: 24.})
+        self.assertIsNone(doubt)
+        self.assertEqual(kept[0], (2., 35., 101.7))
+        self.assertLess(max(kept[1][0], kept[2][0]), 3.)
+
+    def test_no_check_without_a_recent_download(self):
+        old = dict(self.saved, fetched_at=self.utc - 6 * 86400)
+        self.assertEqual(self.screen({0: 24.}, old), ({0: (24., 35., 101.7)}, None))
+
+    def page(self, temperature):
+        weather_store._model['key'] = None                              # forget the forecast of the other case
+        rows = [dict(time=self.utc - 300 * k, temperature=temperature, humidity=35., pressure=1017.) for k in range(36, -1, -1)]
+        return weather_store.forecast(rows, self.utc, self.saved)
+
+    def test_page(self):
+        inside, outside = self.page(24.), self.page(4.)
+        self.assertRegex(inside['note'], 'elle indique 24 degrés, .* environ [12] degrés? dehors')
+        self.assertEqual([weather_store._degrees(x) for x in (-7.4, -1.2, -.3, 1.4, 1.6)],
+                         ['-7 degrés', '-1 degré', '0 degré', '1 degré', '2 degrés'])
+        self.assertIn('à l’intérieur', inside['note'])
+        self.assertLess(max(h['temperature'] for h in inside['hourly']), 3.)
+        self.assertLess(max(d['max'] for d in inside['daily']), 4.)
+        self.assertIn('corrigées avec les mesures de la station', outside['note'])
+        self.assertGreater(outside['hourly'][0]['temperature'], 3.)     # a believable reading still counts
 
 
 if __name__ == '__main__':
