@@ -48,12 +48,23 @@ async function refresh() {
   try {
     const response=await fetch('/api/stats',{cache:'no-store',signal:controller.signal});
     if(!response.ok) throw new Error('HTTP '+response.status);
-    data=await response.json(); render(); $('notice').textContent='';
+    data=await response.json(); render(); $('notice').textContent=''; checkClock();
   } catch {
     $('source-status').textContent = 'Station hors ligne';
     $('battery').textContent = 'Batterie de la station : niveau indisponible.';
     if (!data) $('general-summary').textContent = 'Indisponible';
   } finally {clearTimeout(timer); busy=false; $('refresh').disabled=false;}
+}
+// The station has no clock battery. Switched off without Internet, it is late afterwards: the phone tells it the time.
+let clockTold = 0;
+async function checkClock() {
+  const phone = Date.now()/1000;
+  if (data.demo || !Number.isFinite(data.station_time) || Math.abs(phone-data.station_time) < 90 || phone-clockTold < 600) return;
+  clockTold = phone;
+  try {
+    const response = await fetch('/api/clock', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({time:Date.now()/1000})});
+    if ((await response.json()).changed) setTimeout(refresh, 4000);      // the station takes a new reading first
+  } catch { clockTold = 0; }
 }
 $('refresh').onclick=refresh;
 $('speak').onclick=()=>{

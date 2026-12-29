@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from flask import Flask, jsonify, render_template, request, send_from_directory
 from online_sync import OnlineMode, SyncError
+from station_clock import StationClock
 from weather_store import normalize, save, read_history, forecast, INTERVAL
 
 ROOT = Path(__file__).resolve().parent
@@ -62,7 +63,7 @@ class DemoVoice:
         return {'ok': True, **self.values, 'speaking': False}
 
 
-def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None, online=None):
+def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None, online=None, clock=None):
     pressure_unit = pressure_unit or "hPa"
     if pressure_unit not in ("kPa", "hPa"):
         raise ValueError("pressure_unit must be kPa or hPa")
@@ -70,6 +71,8 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None, onli
     state = {'error': None, 'battery_pct': None, 'battery_time': 0}
     lock = threading.Lock()
     stop = threading.Event()
+    wake = threading.Event()      # asks for a reading right now
+    clock = clock or StationClock(db_path)
     def collect():
         level = None
         try:
@@ -93,7 +96,7 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None, onli
                 stats['pressure'] = pressure * 10
             if stats.get('gas') is not None:
                 stats['air_quality'] = sensor.air_quality_label(stats['gas'])
-            save(db_path, normalize(stats), time.time())
+            clock.note(save(db_path, normalize(stats), time.time()))
             with lock:
                 state['error'] = None
         except Exception:
@@ -102,8 +105,9 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None, onli
                 state['error'] = 'Lecture du capteur impossible.'
     def worker():
         while not stop.is_set():
+            wake.clear()
             collect()
-            stop.wait(max(1, INTERVAL - time.time() % INTERVAL))
+            wake.wait(max(1, INTERVAL - time.time() % INTERVAL))
     online = online or OnlineMode(Path(db_path).parent, demo=demo)
     def online_worker():
         while not stop.wait(60):
@@ -127,9 +131,19 @@ def create_app(sensor, db_path, demo=False, pressure_unit=None, voice=None, onli
         latest = rows[-1] if rows else None
         response = jsonify(battery_pct=battery, current=latest, history=info, forecast=forecast(rows, now, online.current()), demo=demo,
                            error=error, stale=not latest or now-latest['time'] > 900,
-                           sampled_every_seconds=INTERVAL, retention_days=365)
+                           sampled_every_seconds=INTERVAL, retention_days=365, station_time=now)
         response.headers['Cache-Control'] = 'no-store'
         return response
+    @app.post('/api/clock')
+    def clock_set():
+        """A phone tells the time. Used after the station was switched off without Internet."""
+        value = (request.get_json(silent=True) or {}).get('time')
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return jsonify(error='Requête invalide.'), 400
+        changed = not demo and clock.correct(float(value))
+        if changed:
+            wake.set()
+        return jsonify(changed=changed)
     voice = voice or (DemoVoice() if demo else StationVoice())
 
     def voice_reply(reply):

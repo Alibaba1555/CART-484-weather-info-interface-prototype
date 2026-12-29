@@ -36,11 +36,29 @@ def normalize(stats):
 
 
 def save(path, stats, now):
+    """Store a reading. Returns its 5-minute slot, or None when the slot already has one."""
+    slot = int(now // INTERVAL)
     with connect(path) as con:
-        con.execute('INSERT OR IGNORE INTO readings VALUES (?, ?, ?, ?, ?, ?, ?)',
-                    (int(now // INTERVAL), now, stats['temperature'], stats['humidity'], stats['pressure'], stats['gas'], stats['air_quality']))
+        done = con.execute('INSERT OR IGNORE INTO readings VALUES (?, ?, ?, ?, ?, ?, ?)',
+                           (slot, now, stats['temperature'], stats['humidity'], stats['pressure'], stats['gas'], stats['air_quality']))
         con.execute('DELETE FROM readings WHERE time < ?', (now - RETENTION,))
         # SQLite reuses deleted pages; the database does not grow by a year each year.
+    return slot if done.rowcount else None
+
+
+def move_readings(path, slots, seconds):
+    """Give the right time to readings stored while the clock was wrong. Returns their new slots."""
+    moved = []
+    with connect(path) as con:
+        rows = [con.execute('SELECT * FROM readings WHERE bucket = ?', (slot,)).fetchone() for slot in slots]
+        con.executemany('DELETE FROM readings WHERE bucket = ?', [(slot,) for slot in slots])
+        for row in rows:
+            if row is not None:
+                when = row['time'] + seconds
+                slot = int(when // INTERVAL)
+                if con.execute('INSERT OR IGNORE INTO readings VALUES (?, ?, ?, ?, ?, ?, ?)', (slot, when, *tuple(row)[2:])).rowcount:
+                    moved.append(slot)
+    return moved
 
 
 def read_history(path, now):

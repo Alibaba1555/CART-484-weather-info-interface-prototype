@@ -22,6 +22,11 @@ Do not deploy the local mock sensor over the real hardware sensor.
 One background collector records every five minutes even with the browser closed.
 Keep exactly one instance of webapp.py running. Start it on boot with your existing device service if needed.
 Closing the Python process or powering off stops recording; missed samples are not fabricated.
+
+Clock: a Pi 3 has no clock battery, so after being switched off without Internet its time is late. When the page is opened
+and the two clocks differ by more than 90 seconds, the phone tells the station the time (`station_clock.py`). The station
+sets its clock, corrects the readings stored since it started and takes a new one. A clock set from the Internet in the
+last hours is not changed by a phone. The website must run as root for this. Test: `python3 -m unittest test_clock`.
 SQLite keeps the last 365 days. Older records are deleted during collection/read access and deleted space is reused.
 A unique five-minute bucket prevents duplicate rows. A page refresh reads saved data; it does not force sensor access.
 The browser checks the saved data every minute. The phone never contacts Open-Meteo; only the station does, in online mode.
@@ -96,6 +101,8 @@ switch between the two is not tested.
 3. `python3 -m unittest test_online` (simulated Wi-Fi, changes nothing).
 4. Restart the website. On the page, try "Chercher les Wi-Fi autour", choose the Wi-Fi, enter the password and choose "Activer le mode en ligne", then "Mettre à jour maintenant".
 5. Wait for the hotspot, reconnect, and check "Dernière mise à jour réussie". Repeat once with a wrong password.
+6. With the hotspot on, switch the station off for ten minutes and on again. Open the page: after about ten seconds
+   "Dernière mesure" shows the right time.
 Windows test: `python webapp.py --demo --port 5000` uses the computer's own Internet and never changes its Wi-Fi.
 
 ## Forecast limits (local estimate, used only if the model fails)
